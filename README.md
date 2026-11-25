@@ -1,4 +1,11 @@
-# SpecStega: Provably Secure Linguistic Steganography Based on Speculative Sampling in Asymmetric Resource Scenarios
+<div align="center">
+
+<h1>SpecStega: Provably Secure Linguistic Steganography Based on Speculative Sampling in Asymmetric Resource Scenarios</h1>
+
+<p>
+  Jun Jiang, Kejiang Chen*, Yuang Qi, Jiawei Zhao, Weiming Zhang, Nenghai Yu.
+</p>
+</div>
 
 ## Description and Requirements
 ### Hardware dependencies
