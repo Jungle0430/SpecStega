@@ -1,0 +1,15 @@
+accelerate
+datasets
+gradio==5.34.2
+numpy
+pillow
+pyarrow
+# pyldpc
+PyYAML
+scikit-learn
+scipy
+spacy
+tqdm
+openai
+prettytable
+transformers==4.57.0
