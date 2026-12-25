@@ -4,7 +4,7 @@ import torch
 from transformers import DynamicCache
 
 from utils.alpha import Alpha_Reorganize
-from utils.logits_processor_cpu import MessageExtractor, StegoLogitsProcessor
+from utils.v2.logits_processor_cpu import MessageExtractor, StegoLogitsProcessor
 
 
 def _decode(tokenizer, token_ids):

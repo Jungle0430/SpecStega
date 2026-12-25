@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Run five independent LFQA experiments and their aggregate evaluation.
-# Overrides: RESULT_DIR=results/lfqa MAIN_SCRIPT=main.py
+# Overrides: VERSION=v2 RESULT_DIR=results/lfqa MAIN_SCRIPT=main.py
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
 DATASET=lfqa
+VERSION=${VERSION:-v1}
 SEEDS=${SEEDS:-"2025 4096 8192 16384 65537"}
-RESULT_DIR=${RESULT_DIR:-results/lfqa}
+RESULT_DIR=${RESULT_DIR:-results/$VERSION/lfqa}
 PYTHON=${PYTHON:-.venv312/bin/python}
 MAIN_SCRIPT=${MAIN_SCRIPT:-main.py}
 TARGET_MODEL=${TARGET_MODEL:-/home/logs/mos_models/Qwen__Qwen3-8B}
@@ -35,6 +36,7 @@ for SEED in $SEEDS; do
     printf '\n===== %s seed=%s =====\n' "$DATASET" "$SEED"
 
     "$PYTHON" "$MAIN_SCRIPT" \
+        --version "$VERSION" \
         --target_model "$TARGET_MODEL" \
         --draft_model "$DRAFT_MODEL" \
         --dataset_name "$DATASET" \

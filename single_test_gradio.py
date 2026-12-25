@@ -1,3 +1,4 @@
+import importlib
 import os
 
 import gradio as gr
@@ -6,12 +7,14 @@ import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from utils.base import setup_seed
-from utils.retoksync_demo import extract_visible_message, generate_with_retoksync
 from utils.theme import LightBlueTheme
 
 TARGET_MODEL_NAME = os.environ.get("SPECSTEGA_TARGET_MODEL", "Qwen/Qwen3-14B")
 DRAFT_MODEL_NAME = os.environ.get("SPECSTEGA_DRAFT_MODEL", "Qwen/Qwen3-0.6B")
 DEVICE = os.environ.get("SPECSTEGA_DEVICE", "cpu")
+# The sender and the receiver must use the same version: v1 (the paper) or v2.
+VERSION = os.environ.get("SPECSTEGA_VERSION", "v1")
+retoksync = importlib.import_module(f"utils.{VERSION}.retoksync_demo")
 
 DATA_BIT_COUNT = 11
 CODEWORD_BIT_COUNT = 16
@@ -133,13 +136,21 @@ def extended_hamming_decode(received_bits):
 
 
 def normalize_extracted_codeword(extracted_bits):
+    """The last complete codeword: v1 repeats the codeword until the receiver can decode it."""
     binary_bits = [int(bit) for bit in extracted_bits if int(bit) in (0, 1)]
     if len(binary_bits) < CODEWORD_BIT_COUNT:
         raise gr.Error(
             f"Only {len(binary_bits)} bits were extracted; at least "
             f"{CODEWORD_BIT_COUNT} bits are required for Hamming decoding."
         )
-    return binary_bits[:CODEWORD_BIT_COUNT]
+    end = len(binary_bits) // CODEWORD_BIT_COUNT * CODEWORD_BIT_COUNT
+    return binary_bits[end - CODEWORD_BIT_COUNT:end]
+
+
+def can_recover(received_bits, data_bits) -> bool:
+    if len(received_bits) < CODEWORD_BIT_COUNT:
+        return False
+    return extended_hamming_decode(normalize_extracted_codeword(received_bits))[0] == data_bits
 
 
 def get_random_stream(length, seed=2026):
@@ -179,7 +190,11 @@ def generate_stego_text(
         enable_thinking=False,
     ).to(DEVICE)
 
-    result = generate_with_retoksync(
+    version_kwargs = {}
+    if VERSION == "v1":
+        version_kwargs["can_recover"] = lambda bits: can_recover(bits, data_bits)
+
+    result = retoksync.generate_with_retoksync(
         prompt_inputs=prompt_inputs,
         message=message_bits,
         pseudo_stream=pseudo_stream,
@@ -191,13 +206,22 @@ def generate_stego_text(
         theta=theta,
         max_new_tokens=max_new_tokens,
         device=DEVICE,
+        **version_kwargs,
     )
     stego_text_only = result["text"]
     with open("stego_text.txt", "w", encoding="utf-8") as file:
         file.write(stego_text_only)
 
+    embedded_bits = len(result["embedded_message"])
+    if not result.get("recoverable", embedded_bits >= len(message_bits)):
+        gr.Warning(
+            "The text ended before the message could be recovered from it. "
+            "Generate again with another seed or prompt."
+        )
+
     stats = result["stats"]
     sync_status = (
+        f"Embedded bits: {embedded_bits} (codeword length {len(message_bits)})\n"
         f"Ambiguity resets: {stats['ambiguity_resets']}\n"
         f"Deferred checks: {stats['deferred_checks']}\n"
         f"Temporary mismatches resolved: {stats['temporary_mismatches_resolved']}\n"
@@ -241,7 +265,7 @@ def extract_secret_message(
     expected_length = 4096
     pseudo_stream = get_random_stream(expected_length, int(seed))
     key_stream = get_random_stream(expected_length, int(seed) + 1)
-    extracted_bits = extract_visible_message(
+    extracted_bits = retoksync.extract_visible_message(
         prompt_inputs=prompt_inputs,
         stego_text=stego_text,
         draft_model=draft_model,
@@ -265,7 +289,7 @@ def extract_secret_message(
     )
 
 
-with gr.Blocks(theme=LightBlueTheme(), title="SpecStega Demo") as demo:
+with gr.Blocks(theme=LightBlueTheme(), title=f"SpecStega Demo ({VERSION})") as demo:
     gr.Markdown(
         """
         <div style='text-align: center; font-size: 16pt; font-weight: bold;'>
@@ -334,7 +358,7 @@ with gr.Blocks(theme=LightBlueTheme(), title="SpecStega Demo") as demo:
                     )
                     sync_output = gr.Textbox(
                         label="ReTokSync Status (verified per token, gamma=1)",
-                        lines=4,
+                        lines=5,
                         interactive=False,
                     )
                     gen_btn = gr.Button("Generate Stego Text", variant="primary")
@@ -354,8 +378,8 @@ with gr.Blocks(theme=LightBlueTheme(), title="SpecStega Demo") as demo:
 
         with gr.TabItem("Message Extraction"):
             gr.Markdown(
-                "Paste the original prompt and generated text below. The first "
-                "16 extracted bits are decoded with a (16,11) extended Hamming code."
+                "Paste the original prompt and generated text below. The last complete "
+                "16-bit block is decoded with a (16,11) extended Hamming code."
             )
 
             with gr.Row():

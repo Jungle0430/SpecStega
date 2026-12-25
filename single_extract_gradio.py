@@ -1,3 +1,4 @@
+import importlib
 import os
 
 import gradio as gr
@@ -6,11 +7,13 @@ import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from utils.base import setup_seed
-from utils.retoksync_demo import extract_visible_message
 from utils.theme import LightBlueTheme
 
 DRAFT_MODEL_NAME = os.environ.get("SPECSTEGA_DRAFT_MODEL", "Qwen/Qwen3-0.6B")
 DEVICE = os.environ.get("SPECSTEGA_DEVICE", "cpu")
+# The sender and the receiver must use the same version: v1 (the paper) or v2.
+VERSION = os.environ.get("SPECSTEGA_VERSION", "v1")
+retoksync = importlib.import_module(f"utils.{VERSION}.retoksync_demo")
 
 DATA_BIT_COUNT = 11
 CODEWORD_BIT_COUNT = 16
@@ -76,13 +79,15 @@ def extended_hamming_decode(received_bits):
 
 
 def normalize_extracted_codeword(extracted_bits):
+    """The last complete codeword: v1 repeats the codeword until the receiver can decode it."""
     binary_bits = [int(bit) for bit in extracted_bits if int(bit) in (0, 1)]
     if len(binary_bits) < CODEWORD_BIT_COUNT:
         raise gr.Error(
             f"Only {len(binary_bits)} bits were extracted; at least "
             f"{CODEWORD_BIT_COUNT} bits are required for Hamming decoding."
         )
-    return binary_bits[:CODEWORD_BIT_COUNT]
+    end = len(binary_bits) // CODEWORD_BIT_COUNT * CODEWORD_BIT_COUNT
+    return binary_bits[end - CODEWORD_BIT_COUNT:end]
 
 
 def get_random_stream(length, seed=2026):
@@ -126,7 +131,7 @@ def extract_secret_message(
     expected_length = 4096
     pseudo_stream = get_random_stream(expected_length, int(seed))
     key_stream = get_random_stream(expected_length, int(seed) + 1)
-    extracted_bits = extract_visible_message(
+    extracted_bits = retoksync.extract_visible_message(
         prompt_inputs=prompt_inputs,
         stego_text=stego_text,
         draft_model=draft_model,
@@ -151,7 +156,7 @@ def extract_secret_message(
     )
 
 
-with gr.Blocks(theme=LightBlueTheme(), title="SpecStega Extraction Demo") as demo:
+with gr.Blocks(theme=LightBlueTheme(), title=f"SpecStega Extraction Demo ({VERSION})") as demo:
     gr.Markdown(
         """
         <div style='text-align: center; font-size: 16pt; font-weight: bold;'>

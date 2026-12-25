@@ -4,6 +4,7 @@ import math
 import torch
 import datetime
 import argparse
+import importlib
 from tqdm import tqdm
 from functools import partial
 from datasets import load_dataset
@@ -18,21 +19,28 @@ from utils.base import (
     calculate_bit_match_ratio,
 )
 from utils.alpha import Alpha_Reorganize
-from utils.logits_processor_cpu import StegoLogitsProcessor, MessageExtractor
-from utils.generation_cpu import (
+from utils.v2.generation_cpu import (  # dataset helpers, the same in both versions
     MAX_GENERATIONS,
     filter_valid_samples_imdb,
     extract_prompt_imdb,
     extract_prompt_lfqa,
     add_idx,
     tokenize_prompt,
-    generate,
 )
+
+VERSION_DEFAULTS = {
+    "v1": {"alpha": 3.0, "sampling_temp": 1.0},
+    "v2": {"alpha": 2.5, "sampling_temp": 1.1},
+}
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
         description="Run stego hugging-face LM generation pipeline"
     )
+    parser.add_argument("--version",
+                        type=str,
+                        choices=["v1", "v2"],
+                        default="v1")
     parser.add_argument("--target_model",
                         type=str,
                         default="Qwen/Qwen3-14B")
@@ -86,7 +94,8 @@ if __name__ == "__main__":
                         default=1.0)
     parser.add_argument("--sampling_temp",
                         type=float,
-                        default=1.1)
+                        default=None,
+                        help="draft-model temperature (default: 1.0 for v1, 1.1 for v2)")
     parser.add_argument("--top_k",
                         type=int,
                         default=0)
@@ -111,7 +120,8 @@ if __name__ == "__main__":
                         default="alpha")
     parser.add_argument("--alpha",
                         type=float,
-                        default=2.5)
+                        default=None,
+                        help="decision threshold (default: 3.0 for v1, 2.5 for v2)")
     parser.add_argument("--theta",
                         type=float,
                         default=0.8)
@@ -135,6 +145,13 @@ if __name__ == "__main__":
                         default="key_data/key_stream.txt")
 
     args = parser.parse_args()
+    for name, value in VERSION_DEFAULTS[args.version].items():
+        if getattr(args, name) is None:
+            setattr(args, name, value)
+    # v1 has one implementation for GPU and CPU, v2 has separate CPU modules
+    suffix = "_cpu" if args.version == "v2" else ""
+    processors = importlib.import_module(f"utils.{args.version}.logits_processor{suffix}")
+    generate = importlib.import_module(f"utils.{args.version}.generation{suffix}").generate
     print("================================== args start ==================================")
     print("args: ", args)
     print("=================================== args end ===================================")
@@ -245,38 +262,37 @@ if __name__ == "__main__":
     
     if args.stego_type == "alpha":
         reo = Alpha_Reorganize()
+
+    if args.version == "v1":
+        version_kwargs = {"eos_token_id": draft_tokenizer.eos_token_id}
+    else:
+        version_kwargs = {"reorganize": reo, "context_width": args.context_width}
     
     # IMPORTANT: Initialize processors with draft_device (CPU)
-    stego_kwargs = {"reorganize": reo,
-                    "target_model": target_model,
+    stego_kwargs = {"target_model": target_model,
                     "message": args.message_stream,
                     "pseudo_stream": args.pseudo_stream,
                     "key_stream": args.key_stream,
                     "vocab_size": AutoConfig.from_pretrained(args.target_model, trust_remote_code=True).vocab_size,
-                    "context_width": args.context_width,
                     "temperature": args.temperature,
                     "alpha": args.alpha,
                     "theta": args.theta,
                     "gamma": args.gamma,
                     "scale": args.scale,
                     "delta": args.delta,
-                    "device": args.draft_device, # Processor runs on CPU
-                    "eos_token_id": draft_tokenizer.eos_token_id}
+                    "device": args.draft_device} # Processor runs on CPU
     
-    extractor_kwargs = {"reorganize": reo,
-                        "pseudo_stream": args.pseudo_stream,
+    extractor_kwargs = {"pseudo_stream": args.pseudo_stream,
                         "key_stream": args.key_stream,
                         "vocab_size": AutoConfig.from_pretrained(args.draft_model, trust_remote_code=True).vocab_size,
-                        "context_width": args.context_width,
                         "alpha": args.alpha,
                         "theta": args.theta,
                         "delta": args.delta,
                         "scale": args.scale,
-                        "device": args.draft_device, # Extractor runs on CPU
-                        "eos_token_id": draft_tokenizer.eos_token_id}
+                        "device": args.draft_device} # Extractor runs on CPU
     
-    stego_processor = StegoLogitsProcessor(**stego_kwargs)
-    message_extractor = MessageExtractor(**extractor_kwargs)
+    stego_processor = processors.StegoLogitsProcessor(**stego_kwargs, **version_kwargs)
+    message_extractor = processors.MessageExtractor(**extractor_kwargs, **version_kwargs)
     
     gen_kwargs = dict(max_length=args.max_length,
                       min_length=args.min_length,

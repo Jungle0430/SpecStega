@@ -241,6 +241,7 @@ def efficiency_eval(draft_model_name, output_dir, ldpc_data_file, dataset_name="
     
     ref_data = np.load(ldpc_data_file)
     message_bit_len = len(ref_data['encoded_bits'])
+    original_bit_len = len(ref_data['original_msg'])
     
     if message_bit_len <= 0:
         print(f"Error: Message bit length is {message_bit_len}, must be greater than 0.")
@@ -250,13 +251,18 @@ def efficiency_eval(draft_model_name, output_dir, ldpc_data_file, dataset_name="
     if draft_tokenizer.pad_token is None:
         draft_tokenizer.pad_token = draft_tokenizer.eos_token
 
+    # A secret bit costs message_bit_len / original_bit_len coded bits, as in the embedding rate.
+    coded_per_secret = message_bit_len / original_bit_len
+
     all_raw_EAR = []
     all_EAR = []
     all_stego_enc_avg = []
     all_stego_dec_avg = []
     
     table = PrettyTable()
-    table.field_names = ["Filename", "Raw Extraction Accuracy Rate", "Extraction Accuracy Rate", "Encoding Latency", "Decoding Latency"]
+    table.field_names = ["Filename", "Raw Extraction Accuracy Rate", "Extraction Accuracy Rate",
+                         "Encoding Latency (s/coded bit)", "Decoding Latency (s/coded bit)",
+                         "Encoding Latency (s/secret bit)", "Decoding Latency (s/secret bit)"]
 
     if not os.path.exists(output_dir):
         print(f"Error: Output directory '{output_dir}' does not exist.")
@@ -319,7 +325,8 @@ def efficiency_eval(draft_model_name, output_dir, ldpc_data_file, dataset_name="
         all_EAR.append(final_EAR)
         all_stego_enc_avg.append(stego_enc_avg)
         all_stego_dec_avg.append(stego_dec_avg)
-        table.add_row([filename, raw_EAR, final_EAR, stego_enc_avg, stego_dec_avg])
+        table.add_row([filename, raw_EAR, final_EAR, stego_enc_avg, stego_dec_avg,
+                       stego_enc_avg * coded_per_secret, stego_dec_avg * coded_per_secret])
         valid_files = True
 
     print(f"\n=== {dataset_name.upper()} File-Level Efficiency Metrics ===")
@@ -350,8 +357,10 @@ def efficiency_eval(draft_model_name, output_dir, ldpc_data_file, dataset_name="
     overall_table.field_names = ["Metric", "Average", "Standard Deviation"]
     overall_table.add_row(["Raw Extraction Accuracy Rate", overall_raw_EAR_avg, overall_rEAR_std])
     overall_table.add_row(["Extraction Accuracy Rate", overall_EAR_avg, overall_EAR_std])
-    overall_table.add_row(["Encoding Latency", overall_enc_avg, overall_enc_std])
-    overall_table.add_row(["Decoding Latency", overall_dec_avg, overall_dec_std])
+    overall_table.add_row(["Encoding Latency (s/coded bit)", overall_enc_avg, overall_enc_std])
+    overall_table.add_row(["Decoding Latency (s/coded bit)", overall_dec_avg, overall_dec_std])
+    overall_table.add_row(["Encoding Latency (s/secret bit)", overall_enc_avg * coded_per_secret, overall_enc_std * coded_per_secret])
+    overall_table.add_row(["Decoding Latency (s/secret bit)", overall_dec_avg * coded_per_secret, overall_dec_std * coded_per_secret])
     print(overall_table)
 
     return table, overall_table
